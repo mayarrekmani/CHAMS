@@ -1,4 +1,7 @@
 {
-  "default": {"cutoff_hours": 24, "late_cancellation": "warn", "approved_by": "Baseline v1.0 default"},
-  "clinics": {}
+  "default": {"cutoff_hours": 24, "late_cancellation": "warn", "approved_by": "Baseline v1.1 default"},
+  "clinics": {
+    "1": {"cutoff_hours": 24, "late_cancellation": "warn", "approved_by": "CR-07, baseline v1.1"},
+    "3": {"cutoff_hours": 48, "late_cancellation": "no_show", "approved_by": "CR-08, baseline v1.1 (privacy officer approved)"}
+  }
 }
