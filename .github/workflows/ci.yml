@@ -1,0 +1,57 @@
+# Runs on every pull request to main. A failed required check blocks the merge (report Part 6 and Part 8).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build (compile every module)
+        run: python -m compileall -q chams tests
+      - name: Unit, integration and regression tests
+        run: python -m unittest -v
+
+  nfr1-concurrency:
+    name: NFR1 concurrency test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: TC2 (100 simultaneous requests) and TC3 (online + receptionist)
+        run: |
+          if [ -f tests/test_concurrency.py ]; then
+            python -m unittest -v tests.test_concurrency
+          else
+            echo "Booking code not added yet; NFR1 test starts with US2."
+          fi
+          if [ -f tests/test_reception.py ]; then
+            python -m unittest -v tests.test_reception.ReceptionTest.test_tc3_online_and_receptionist_book_the_same_slot
+          fi
+
+  security-scan:
+    name: Security scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Static security scan (fails on medium or high severity)
+        run: |
+          pip install bandit
+          bandit -r chams -ll

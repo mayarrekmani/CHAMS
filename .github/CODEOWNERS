@@ -1,0 +1,6 @@
+# Booking logic, access control and clinic settings need an owner's review (report Part 6).
+/chams/booking.py        @mayarrekmani
+/chams/db.py             @mayarrekmani
+/chams/cancellation.py   @mayarrekmani
+/config/clinics.json     @mayarrekmani
+/.github/                @mayarrekmani
