@@ -1,0 +1,4 @@
+{
+  "default": {"cutoff_hours": 24, "late_cancellation": "warn", "approved_by": "Baseline v1.0 default"},
+  "clinics": {}
+}
