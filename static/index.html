@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CHAMS demo</title>
+<style>
+  :root { --navy:#14213D; --teal:#0E6E6D; --orange:#B4541A; --bg:#F4F7F8; --line:#d5dde0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 Arial, sans-serif; background:var(--bg); color:#1d2433; }
+  header { background:var(--navy); color:#fff; padding:14px 24px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0 auto 0 0; }
+  header label { font-size:13px; color:#dfe6ee; }
+  main { max-width:1000px; margin:20px auto; padding:0 16px; display:grid; gap:16px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px 20px; }
+  h2 { font-size:17px; margin:0 0 10px; color:var(--navy); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin-bottom:10px; }
+  label { display:flex; flex-direction:column; gap:3px; font-size:13px; color:#4a5568; }
+  input, select, button { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:5px; }
+  button { background:var(--teal); color:#fff; border-color:var(--teal); cursor:pointer; }
+  button.secondary { background:#fff; color:var(--teal); }
+  button.warn { background:var(--orange); border-color:var(--orange); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid #f2b179; outline-offset:1px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { background:#eef3f4; }
+  .slots { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px; }
+  .slot { border:1px solid var(--line); border-radius:6px; padding:8px; font-size:13px; display:flex; flex-direction:column; gap:6px; }
+  .muted { color:#667085; font-size:13px; }
+  .conflict { color:var(--orange); font-weight:bold; }
+  #msg { position:sticky; top:0; z-index:1; }
+  #msg div { padding:10px 14px; border-radius:6px; margin-bottom:4px; }
+  .ok { background:#ddf1ec; color:#0b4f4e; } .err { background:#fbe5d9; color:#7a3410; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CHAMS: Community Healthcare Appointment Management</h1>
+  <label>Signed in as (demo)
+    <select id="who"></select>
+  </label>
+</header>
+<main>
+  <div id="msg" role="status" aria-live="polite"></div>
+
+  <!-- Patient and receptionist: search and book (FR1, FR4) -->
+  <section id="search" hidden>
+    <h2>Find a free slot</h2>
+    <div class="row">
+      <label>Date <input type="date" id="date"></label>
+      <label>Clinic <select id="clinic"><option value="">Any clinic</option></select></label>
+      <label>Service <select id="service"><option value="">Any service</option><option>Family medicine</option><option>Physiotherapy</option></select></label>
+      <label id="patientPick" hidden>Book for patient <select id="patient"></select></label>
+      <button id="find">Search</button>
+    </div>
+    <p id="rescheduling" class="muted" hidden>Choose a new time for your appointment. <button class="secondary" id="stopResched">Stop rescheduling</button></p>
+    <div id="slots" class="slots"></div>
+  </section>
+
+  <section id="mine" hidden>
+    <h2>My appointments</h2>
+    <table><thead><tr><th>When</th><th>Professional</th><th>Clinic</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <!-- Receptionist schedule (FR4) -->
+  <section id="schedule" hidden>
+    <h2>Clinic schedule (next 7 days)</h2>
+    <table><thead><tr><th>When</th><th>Patient</th><th>Professional</th><th></th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <!-- Professional availability (FR3) -->
+  <section id="hours" hidden>
+    <h2>My working hours</h2>
+    <table><thead><tr><th>Day</th><th>From</th><th>To</th><th>Clinic</th></tr></thead><tbody></tbody></table>
+    <div class="row" style="margin-top:12px">
+      <label>Day <select id="hDay"></select></label>
+      <label>Clinic <select id="hClinic"></select></label>
+      <label>From <input type="time" id="hStart" value="09:00"></label>
+      <label>To <input type="time" id="hEnd" value="12:00"></label>
+      <button id="addHours">Add hours</button>
+    </div>
+    <h2 style="margin-top:16px">Block time off</h2>
+    <div class="row">
+      <label>From <input type="datetime-local" id="offStart"></label>
+      <label>To <input type="datetime-local" id="offEnd"></label>
+      <button id="blockTime">Block time</button>
+    </div>
+  </section>
+
+  <!-- NFR1 live check -->
+  <section>
+    <h2>Double-booking check (NFR1)</h2>
+    <p class="muted">Sends 20 booking requests for the first free slot at the same moment, half from each demo patient. Exactly one should be confirmed.</p>
+    <button class="warn" id="race">Run 20 simultaneous bookings</button>
+    <p id="raceResult"></p>
+  </section>
+</main>
+<script>
+const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+const $ = id => document.getElementById(id);
+let users = [], me = null, reschedulingId = null;
+
+async function api(path, body, asUser = me.id) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "X-User-Id": asUser, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+function say(text, ok = true) {
+  const d = document.createElement("div");
+  d.className = ok ? "ok" : "err";
+  d.textContent = text;
+  $("msg").prepend(d);
+  setTimeout(() => d.remove(), 6000);
+}
+
+const when = s => new Date(s).toLocaleString([], { weekday:"short", month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" });
+const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
+function button(label, onClick, cls = "") {
+  const b = document.createElement("button"); b.textContent = label; b.className = cls; b.onclick = onClick; return b;
+}
+
+async function findSlots() {
+  const q = new URLSearchParams({ date: $("date").value });
+  if (me.role === "receptionist") q.set("clinic_id", me.clinic_id);
+  else if ($("clinic").value) q.set("clinic_id", $("clinic").value);
+  if ($("service").value) q.set("service", $("service").value);
+  const slots = await api("/api/slots?" + q);
+  const box = $("slots"); box.replaceChildren();
+  if (!slots.length) box.textContent = "No free slots on this day. Try a weekday.";
+  for (const s of slots) {
+    const div = document.createElement("div"); div.className = "slot";
+    const strong = document.createElement("strong"); strong.textContent = when(s.slot);
+    const info = document.createElement("span"); info.textContent = `${s.professional} · ${s.service} · ${s.clinic}`;
+    div.append(strong, info, button(reschedulingId ? "Move here" : "Book", () => bookSlot(s)));
+    box.append(div);
+  }
+  return slots;
+}
+
+async function bookSlot(s) {
+  try {
+    if (reschedulingId) {
+      const r = await api("/api/reschedule", { appointment_id: reschedulingId, slot: s.slot });
+      say("Rescheduled to " + when(s.slot) + (r.warning ? ". " + r.warning : ""));
+      reschedulingId = null; $("rescheduling").hidden = true;
+    } else {
+      const body = { professional_id: s.professional_id, clinic_id: s.clinic_id, slot: s.slot };
+      if (me.role === "receptionist") body.patient_id = Number($("patient").value);
+      await api("/api/book", body);
+      say("Booked: " + when(s.slot) + " with " + s.professional);
+    }
+  } catch (e) { say(e.message, false); }
+  refresh();
+}
+
+async function loadMine() {
+  const tbody = $("mine").querySelector("tbody"); tbody.replaceChildren();
+  for (const a of await api("/api/my-appointments")) {
+    const tr = document.createElement("tr");
+    tr.append(cell(when(a.slot)), cell(a.professional), cell(a.clinic), cell(a.status.replace("_", "-")));
+    const td = document.createElement("td");
+    if (a.status === "booked") {
+      td.append(button("Cancel", async () => {
+        try { const r = await api("/api/cancel", { appointment_id: a.id }); say(r.warning || "Cancelled. The slot is free again.", !r.warning); }
+        catch (e) { say(e.message, false); }
+        refresh();
+      }, "secondary"), " ", button("Reschedule", () => {
+        reschedulingId = a.id; $("rescheduling").hidden = false; $("date").value = a.slot.slice(0, 10); findSlots();
+      }, "secondary"));
+    }
+    tr.append(td); tbody.append(tr);
+  }
+}
+
+async function loadSchedule() {
+  const tbody = $("schedule").querySelector("tbody"); tbody.replaceChildren();
+  const rows = await api("/api/schedule?start=" + new Date().toLocaleDateString("en-CA"));
+  if (!rows.length) tbody.innerHTML = '<tr><td colspan="5" class="muted">No appointments booked yet.</td></tr>';
+  for (const a of rows) {
+    const tr = document.createElement("tr");
+    const flag = cell(a.conflict ? "Conflict: professional is off" : ""); flag.className = "conflict";
+    const td = document.createElement("td");
+    td.append(button("Cancel", async () => {
+      try { const r = await api("/api/cancel", { appointment_id: a.id }); say(r.warning || "Cancelled."); } catch (e) { say(e.message, false); }
+      refresh();
+    }, "secondary"));
+    tr.append(cell(when(a.slot)), cell(a.patient), cell(a.professional), flag, td); tbody.append(tr);
+  }
+}
+
+async function loadHours() {
+  const tbody = $("hours").querySelector("tbody"); tbody.replaceChildren();
+  for (const h of await api("/api/my-hours")) {
+    const tr = document.createElement("tr");
+    tr.append(cell(DAYS[h.weekday]), cell(h.start_time), cell(h.end_time), cell(h.clinic)); tbody.append(tr);
+  }
+}
+
+function refresh() {
+  const role = me.role;
+  $("search").hidden = role === "professional";
+  $("patientPick").hidden = role !== "receptionist";
+  $("clinic").disabled = role === "receptionist";
+  $("mine").hidden = role !== "patient";
+  $("schedule").hidden = role !== "receptionist";
+  $("hours").hidden = role !== "professional";
+  if (role !== "professional") findSlots().catch(e => say(e.message, false));
+  if (role === "patient") loadMine();
+  if (role === "receptionist") loadSchedule();
+  if (role === "professional") loadHours();
+}
+
+async function init() {
+  users = await (await fetch("/api/users")).json();
+  for (const u of users) $("who").add(new Option(`${u.name} (${u.role}${u.clinic ? ", " + u.clinic : ""})`, u.id));
+  for (const u of users.filter(u => u.role === "patient")) $("patient").add(new Option(u.name, u.id));
+  const clinics = ["Pilot clinic", "Clinic 2", "Clinic 3", "Clinic 4", "Clinic 5"];
+  clinics.forEach((c, i) => { $("clinic").add(new Option(c, i + 1)); $("hClinic").add(new Option(c, i + 1)); });
+  DAYS.forEach((d, i) => $("hDay").add(new Option(d, i)));
+  const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); // next Monday
+  $("date").value = d.toLocaleDateString("en-CA");
+  $("who").onchange = () => { me = users.find(u => u.id == $("who").value); reschedulingId = null; $("rescheduling").hidden = true; refresh(); };
+  $("find").onclick = () => findSlots().catch(e => say(e.message, false));
+  $("stopResched").onclick = () => { reschedulingId = null; $("rescheduling").hidden = true; findSlots(); };
+  $("addHours").onclick = async () => {
+    try { await api("/api/hours", { clinic_id: Number($("hClinic").value), weekday: Number($("hDay").value), start: $("hStart").value, end: $("hEnd").value }); say("Hours added."); }
+    catch (e) { say(e.message, false); }
+    loadHours();
+  };
+  $("blockTime").onclick = async () => {
+    try { await api("/api/time-off", { start: $("offStart").value, end: $("offEnd").value }); say("Time blocked. Those slots no longer appear in search."); }
+    catch (e) { say(e.message, false); }
+  };
+  $("race").onclick = async () => {
+    const slots = await api("/api/slots?date=" + $("date").value, null, 1);
+    if (!slots.length) return say("No free slot on the chosen date.", false);
+    const s = slots[0], body = { professional_id: s.professional_id, clinic_id: s.clinic_id, slot: s.slot };
+    const results = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => api("/api/book", body, i % 2 ? 1 : 2)));
+    const ok = results.filter(r => r.status === "fulfilled").length;
+    $("raceResult").textContent = `${when(s.slot)} with ${s.professional}: ${ok} confirmed, ${20 - ok} rejected.`;
+    refresh();
+  };
+  me = users[0]; refresh();
+}
+init();
+</script>
+</body>
+</html>
